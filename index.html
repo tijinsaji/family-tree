@@ -1,0 +1,1027 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Family Tree</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #242836;
+    --border: #2e3345;
+    --text: #e4e6ef;
+    --text-dim: #8b8fa3;
+    --accent: #6c8cff;
+    --accent-hover: #8aa4ff;
+    --spouse: #f0a050;
+    --danger: #e05050;
+    --male: #5b9bd5;
+    --female: #d55ba3;
+    --other: #7ec89b;
+    --radius: 10px;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* ---- Top bar ---- */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 20px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  header h1 { font-size: 18px; font-weight: 600; letter-spacing: 0.5px; }
+  .toolbar { display: flex; gap: 8px; }
+  .toolbar button {
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    padding: 7px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  .toolbar button:hover { background: var(--accent-hover); }
+  .toolbar button.secondary {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+  }
+  .toolbar button.secondary:hover { background: var(--border); color: var(--text); }
+
+  /* ---- Main layout ---- */
+  .main {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+    position: relative;
+  }
+
+  #cy {
+    flex: 1;
+    min-width: 0;
+    background: var(--bg);
+  }
+
+  /* ---- Side panel ---- */
+  .panel {
+    width: 340px;
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+    padding: 20px;
+    overflow-y: auto;
+    position: absolute;
+    right: 0; top: 0; bottom: 0;
+    z-index: 10;
+    box-shadow: -8px 0 24px rgba(0,0,0,0.35);
+    transition: transform 0.25s;
+  }
+  .panel.hidden {
+    transform: translateX(100%);
+    box-shadow: none;
+  }
+  .panel h2 { font-size: 15px; margin-bottom: 16px; font-weight: 600; }
+
+  .field { margin-bottom: 14px; }
+  .field label {
+    display: block;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--text-dim);
+    margin-bottom: 5px;
+  }
+  .field input, .field select, .field textarea {
+    width: 100%;
+    padding: 8px 10px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  .field input:focus, .field select:focus, .field textarea:focus {
+    border-color: var(--accent);
+  }
+  .field textarea { resize: vertical; min-height: 60px; }
+
+  .btn-row { display: flex; gap: 8px; margin-top: 18px; }
+  .btn-row button {
+    flex: 1;
+    padding: 9px;
+    border: none;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  .btn-save { background: var(--accent); color: #fff; }
+  .btn-save:hover { background: var(--accent-hover); }
+  .btn-delete { background: var(--danger); color: #fff; }
+  .btn-delete:hover { opacity: 0.85; }
+  .btn-move { background: var(--surface2); color: var(--text); border: 1px solid var(--border) !important; }
+  .btn-move:hover { background: var(--border); }
+
+  /* view-only export hides every editing control */
+  body.readonly .edit-only { display: none !important; }
+
+  /* ---- Key dialogs (lock on export, unlock in the shared page) ---- */
+  .modal-backdrop {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.6);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 1000;
+    padding: 16px;
+  }
+  .modal-backdrop.hidden { display: none; }
+  #unlock { background: var(--bg); } /* hide the page completely until unlocked */
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 24px;
+    width: 100%;
+    max-width: 380px;
+  }
+  .modal h2 { font-size: 16px; margin-bottom: 8px; }
+  .modal p { font-size: 13px; color: var(--text-dim); margin-bottom: 14px; line-height: 1.5; }
+  .modal input {
+    width: 100%;
+    padding: 9px 10px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    font-size: 14px;
+    margin-bottom: 10px;
+    outline: none;
+  }
+  .modal input:focus { border-color: var(--accent); }
+  .modal .error { color: var(--danger); font-size: 13px; min-height: 18px; }
+  .modal .btn-row { margin-top: 8px; }
+  .modal button:disabled { opacity: 0.6; cursor: wait; }
+
+  /* ---- Relationship section ---- */
+  .rel-section { margin-top: 22px; border-top: 1px solid var(--border); padding-top: 16px; }
+  .rel-section h3 { font-size: 13px; color: var(--text-dim); margin-bottom: 10px; }
+  .rel-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 8px;
+    background: var(--surface2);
+    border-radius: 6px;
+    margin-bottom: 6px;
+    font-size: 13px;
+  }
+  .rel-item .remove-rel {
+    background: none;
+    border: none;
+    color: var(--danger);
+    cursor: pointer;
+    font-size: 16px;
+    padding: 0 4px;
+  }
+  .add-rel-row {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .add-rel-row select {
+    flex: 1;
+    padding: 6px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    font-size: 13px;
+  }
+  .add-rel-row button {
+    padding: 6px 12px;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  /* ---- Toast ---- */
+  .toast {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%) translateY(80px);
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 10px 20px;
+    border-radius: 8px;
+    font-size: 13px;
+    opacity: 0;
+    transition: all 0.3s;
+    z-index: 999;
+  }
+  .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+
+  /* ---- Legend ---- */
+  .legend {
+    position: absolute;
+    bottom: 14px;
+    left: 14px;
+    display: flex;
+    gap: 14px;
+    font-size: 11px;
+    color: var(--text-dim);
+    background: var(--surface);
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .legend span::before {
+    content: '';
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin-right: 5px;
+    vertical-align: middle;
+  }
+  .legend .l-parent::before { background: var(--accent); }
+  .legend .l-spouse::before { background: var(--spouse); }
+</style>
+<script>window.LOCKED_DATA = {"v":1,"iterations":600000,"salt":"27R3afqsEucygmUphKD6ag==","iv":"ZCED6vX7pv5gAkJT","data":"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"};</script>
+</head>
+<body>
+
+<header>
+  <h1>🌳 Family Tree</h1>
+  <span id="hint" style="font-size:13px;color:var(--text-dim)">Click a person to edit · Ctrl+click to select several · Ctrl+C / Ctrl+V to copy &amp; paste</span>
+  <div class="toolbar">
+    <button class="edit-only" onclick="addPerson()">+ Add Person</button>
+    <button class="secondary edit-only" onclick="copySelected()" title="Ctrl+C">Copy</button>
+    <button class="secondary edit-only" onclick="pasteClipboard()" title="Ctrl+V">Paste</button>
+    <button onclick="relayout(); toast('Arranged: spouses side by side, parents above children')" title="Put spouses on the same row and parents above their children">🌳 Arrange Family Tree</button>
+    <button class="secondary" onclick="fitView()">Fit View</button>
+    <button class="secondary" onclick="savePdf()" title="Save the whole tree as a PDF">⬇ PDF</button>
+    <button class="secondary edit-only" onclick="location.href='/export'" title="Download a read-only copy of this tree to share">⬇ View-only page</button>
+    <button class="secondary edit-only" onclick="openLockExport()" title="Download a read-only copy that needs a key to open">🔒 Locked page</button>
+  </div>
+</header>
+
+<div class="main">
+  <div id="cy"></div>
+
+  <div class="panel hidden" id="panel">
+    <h2 id="panel-title">Edit Person</h2>
+    <input type="hidden" id="edit-id">
+
+    <div class="field">
+      <label>Name</label>
+      <input type="text" id="edit-name" placeholder="Full name">
+    </div>
+    <div class="field">
+      <label>Gender</label>
+      <select id="edit-gender">
+        <option value="male">Male</option>
+        <option value="female">Female</option>
+        <option value="other">Other</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>Notes</label>
+      <textarea id="edit-notes" placeholder="Any additional info..."></textarea>
+    </div>
+
+    <div class="btn-row edit-only">
+      <button class="btn-save" onclick="savePerson()">Save</button>
+      <button class="btn-delete" onclick="deletePerson()">Delete</button>
+    </div>
+    <div class="btn-row edit-only" style="margin-top:8px">
+      <button class="btn-move" onclick="moveSideways(-1)" title="Swap with the person to the left on this row">◀ Move left</button>
+      <button class="btn-move" onclick="moveSideways(1)" title="Swap with the person to the right on this row">Move right ▶</button>
+    </div>
+
+    <!-- Relationships for selected person -->
+    <div class="rel-section" id="rel-section">
+      <h3>Relationships</h3>
+      <div id="rel-list"></div>
+      <div class="add-rel-row edit-only">
+        <select id="rel-target"></select>
+        <select id="rel-type-select">
+          <option value="parent-child">Parent → Child</option>
+          <option value="spouse">Spouse</option>
+        </select>
+        <button onclick="addRelationship()">Add</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="legend">
+  <span class="l-parent">Parent–Child</span>
+  <span class="l-spouse">Spouse</span>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<!-- Editor only: choose a key and download a locked copy -->
+<div class="modal-backdrop hidden" id="lock-export">
+  <form class="modal" onsubmit="event.preventDefault(); downloadLocked();">
+    <h2>🔒 Download locked page</h2>
+    <p>Choose a key. Anyone opening the page will need it. Use 12 or more characters, or a few random words like <i>mango-river-seven-kite</i>. If the key is forgotten the page can't be opened, but you can always make a new one here.</p>
+    <input type="password" id="lock-key1" placeholder="Key" autocomplete="new-password">
+    <input type="password" id="lock-key2" placeholder="Type the key again" autocomplete="new-password">
+    <div class="error" id="lock-export-error"></div>
+    <div class="btn-row">
+      <button type="button" class="btn-move" onclick="closeLockExport()">Cancel</button>
+      <button type="submit" class="btn-save" id="lock-export-btn">Lock &amp; download</button>
+    </div>
+  </form>
+</div>
+
+<!-- Shared locked page only: ask for the key before showing anything -->
+<div class="modal-backdrop hidden" id="unlock">
+  <form class="modal" onsubmit="event.preventDefault(); unlockPage();">
+    <h2>🔒 This family tree is locked</h2>
+    <p>Enter the key you were given to view it.</p>
+    <input type="password" id="unlock-key" placeholder="Key" autocomplete="current-password">
+    <div class="error" id="unlock-error"></div>
+    <div class="btn-row">
+      <button type="submit" class="btn-save" id="unlock-btn">Unlock</button>
+    </div>
+  </form>
+</div>
+
+<script>
+const API = '/api';
+// set only in a downloaded view-only page, which carries its own copy of the tree
+// (EMBEDDED_DATA = plain, LOCKED_DATA = encrypted with a key)
+const READONLY = !!(window.EMBEDDED_DATA || window.LOCKED_DATA);
+let cy;
+let allPeople = {};
+let nodeOrder = []; // saved left-to-right order of people
+
+// ---- Cytoscape setup ----
+function initCy(elements) {
+  cy = cytoscape({
+    container: document.getElementById('cy'),
+    elements: elements,
+    style: [
+      {
+        selector: 'node',
+        style: {
+          'label': 'data(label)',
+          'text-wrap': 'wrap',
+          'text-valign': 'center',
+          'text-halign': 'center',
+          'font-size': '14px',
+          'font-weight': 400,
+          'color': '#e4e6ef',
+          'background-color': function(ele) {
+            const g = ele.data('gender');
+            if (g === 'male') return '#5b9bd5';
+            if (g === 'female') return '#d55ba3';
+            return '#7ec89b';
+          },
+          'width': 90,
+          'height': 90,
+          'shape': 'ellipse',
+          'border-width': 3,
+          'border-color': '#2e3345',
+          'text-max-width': '80px',
+          'overlay-padding': '6px',
+        }
+      },
+      {
+        selector: 'node:selected',
+        style: {
+          'border-color': '#6c8cff',
+          'border-width': 4,
+        }
+      },
+      {
+        selector: 'edge[rel_type = "parent-child"]',
+        style: {
+          'width': 2.5,
+          'line-color': '#6c8cff',
+          'target-arrow-color': '#6c8cff',
+          'target-arrow-shape': 'triangle',
+          'curve-style': 'taxi',
+          'taxi-direction': 'downward',
+          'taxi-turn': '50%',
+          'arrow-scale': 1.2,
+        }
+      },
+      {
+        selector: 'edge[rel_type = "spouse"]',
+        style: {
+          'width': 2.5,
+          'line-color': '#f0a050',
+          'line-style': 'dashed',
+          'curve-style': 'bezier',
+        }
+      },
+    ],
+    layout: { name: 'preset' },
+    minZoom: 0.3,
+    maxZoom: 3,
+  });
+
+  cy.on('tap', 'node', function(evt) {
+    openPanel(evt.target.data());
+  });
+
+  cy.on('tap', function(evt) {
+    if (evt.target === cy) closePanel();
+  });
+}
+
+// ---- Data loading ----
+async function loadTree() {
+  const data = READONLY ? window.EMBEDDED_DATA : await (await fetch(`${API}/tree`)).json();
+
+  allPeople = {};
+  data.nodes.forEach(n => { allPeople[n.data.id] = n.data; });
+  nodeOrder = data.nodes.map(n => n.data.id);
+
+  if (cy) {
+    cy.elements().remove();
+    cy.add(data.nodes.concat(data.edges));
+    relayout();
+  } else {
+    initCy(data.nodes.concat(data.edges));
+    relayout();
+  }
+}
+
+// ---- Panel ----
+function openPanel(personData) {
+  const panel = document.getElementById('panel');
+  panel.classList.remove('hidden');
+  document.getElementById('panel-title').textContent = READONLY ? 'Person' : (personData.id ? 'Edit Person' : 'Add Person');
+  cy && cy.resize();
+  document.getElementById('edit-id').value = personData.id || '';
+  document.getElementById('edit-name').value = personData.name || '';
+  document.getElementById('edit-gender').value = personData.gender || 'other';
+  document.getElementById('edit-notes').value = personData.notes || '';
+
+  if (personData.id) {
+    document.getElementById('rel-section').style.display = 'block';
+    loadRelationships(personData.id);
+  } else {
+    document.getElementById('rel-section').style.display = 'none';
+  }
+}
+
+function closePanel() {
+  document.getElementById('panel').classList.add('hidden');
+  cy && cy.resize();
+  cy && cy.elements().unselect();
+}
+
+// ---- CRUD ----
+async function addPerson() {
+  const res = await fetch(`${API}/person`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'New Person' }),
+  });
+  const data = await res.json();
+  await loadTree();
+  toast('Person added — click to edit');
+  // select the new node
+  const node = cy.getElementById(data.id);
+  if (node.length) {
+    node.select();
+    openPanel(node.data());
+  }
+}
+
+async function savePerson() {
+  const id = document.getElementById('edit-id').value;
+  const payload = {
+    name: document.getElementById('edit-name').value,
+    gender: document.getElementById('edit-gender').value,
+    notes: document.getElementById('edit-notes').value,
+  };
+
+  if (id) {
+    await fetch(`${API}/person/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    toast('Saved!');
+  } else {
+    await fetch(`${API}/person`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    toast('Person created!');
+  }
+  await loadTree();
+}
+
+async function deletePerson() {
+  const id = document.getElementById('edit-id').value;
+  if (!id) return;
+  if (!confirm('Delete this person and all their relationships?')) return;
+  await fetch(`${API}/person/${id}`, { method: 'DELETE' });
+  closePanel();
+  await loadTree();
+  toast('Person deleted');
+}
+
+// ---- Relationships ----
+function loadRelationships(personId) {
+  const list = document.getElementById('rel-list');
+  list.innerHTML = '';
+
+  const edges = cy.edges().filter(e =>
+    e.data('source') === personId || e.data('target') === personId
+  );
+
+  edges.forEach(e => {
+    const otherId = e.data('source') === personId ? e.data('target') : e.data('source');
+    const other = allPeople[otherId];
+    const relType = e.data('rel_type');
+    let desc = '';
+    if (relType === 'spouse') {
+      desc = `💍 Spouse: ${other?.name || otherId}`;
+    } else if (e.data('source') === personId) {
+      desc = `👶 Parent of: ${other?.name || otherId}`;
+    } else {
+      desc = `👤 Child of: ${other?.name || otherId}`;
+    }
+
+    const div = document.createElement('div');
+    div.className = 'rel-item';
+    div.innerHTML = `<span>${desc}</span>
+      <button class="remove-rel edit-only" title="Remove" onclick="removeRelationship('${e.data('source')}','${e.data('target')}','${relType}','${personId}')">×</button>`;
+    list.appendChild(div);
+  });
+
+  // populate target dropdown (exclude self)
+  const sel = document.getElementById('rel-target');
+  sel.innerHTML = '';
+  Object.values(allPeople).forEach(p => {
+    if (p.id !== personId) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.name || p.id;
+      sel.appendChild(opt);
+    }
+  });
+}
+
+async function addRelationship() {
+  const personId = document.getElementById('edit-id').value;
+  const target = document.getElementById('rel-target').value;
+  const relType = document.getElementById('rel-type-select').value;
+  if (!personId || !target) return;
+
+  await fetch(`${API}/relationship`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source: personId, target: target, rel_type: relType }),
+  });
+  await loadTree();
+  // re-open panel
+  const node = cy.getElementById(personId);
+  if (node.length) openPanel(node.data());
+  toast('Relationship added');
+}
+
+async function removeRelationship(source, target, relType, currentPerson) {
+  await fetch(`${API}/relationship?source=${source}&target=${target}&rel_type=${relType}`, {
+    method: 'DELETE',
+  });
+  await loadTree();
+  const node = cy.getElementById(currentPerson);
+  if (node.length) openPanel(node.data());
+  toast('Relationship removed');
+}
+
+// ---- Layout helpers ----
+// Family-tree layout: one row per generation, spouses side by side,
+// children centred under their parents.
+function relayout() {
+  const NODE = 90, MEMBER_GAP = 130, UNIT_GAP = 100, ROW_GAP = 170;
+  const COUSIN_GAP = 300; // gap between neighbours on a row who don't share a parent
+  const ids = cy.nodes().map(n => n.id());
+  if (ids.length === 0) return;
+
+  const parents = {}, children = {}, spouses = {};
+  ids.forEach(id => { parents[id] = []; children[id] = []; spouses[id] = []; });
+  cy.edges().forEach(e => {
+    const s = e.data('source'), t = e.data('target');
+    if (!(s in parents) || !(t in parents)) return;
+    if (e.data('rel_type') === 'spouse') { spouses[s].push(t); spouses[t].push(s); }
+    else { children[s].push(t); parents[t].push(s); }
+  });
+
+  // 1. Generations: child is one row below its parents, spouses share a row,
+  //    and people with no parents of their own sit directly above their children.
+  const gen = {};
+  ids.forEach(id => gen[id] = 0);
+  for (let iter = 0; iter < ids.length * 3 + 5; iter++) {
+    let changed = false;
+    const bump = (id, g) => { if (g > gen[id]) { gen[id] = g; changed = true; } };
+    ids.forEach(id => {
+      parents[id].forEach(p => bump(id, gen[p] + 1));
+      spouses[id].forEach(s => bump(id, gen[s]));
+      if (parents[id].length === 0 && children[id].length > 0) {
+        bump(id, Math.min(...children[id].map(c => gen[c])) - 1);
+      }
+    });
+    if (!changed) break;
+  }
+
+  // 2. Units: a person together with their spouse(s) on the same row.
+  const unitOf = {}, units = [];
+  ids.forEach(id => {
+    if (id in unitOf) return;
+    const u = { members: [], gen: gen[id], x: 0 };
+    const stack = [id];
+    while (stack.length) {
+      const x = stack.pop();
+      if (x in unitOf || gen[x] !== u.gen) continue;
+      unitOf[x] = units.length;
+      u.members.push(x);
+      spouses[x].forEach(s => stack.push(s));
+    }
+    // a person with several spouses goes in the middle
+    if (u.members.length > 2) {
+      const hub = u.members.reduce((a, b) => spouses[b].length > spouses[a].length ? b : a);
+      const rest = u.members.filter(m => m !== hub);
+      u.members = [...rest.slice(0, Math.floor(rest.length / 2)), hub, ...rest.slice(Math.floor(rest.length / 2))];
+    }
+    u.width = (u.members.length - 1) * MEMBER_GAP + NODE;
+    units.push(u);
+  });
+
+  // people with no relationships at all are parked beside the tree afterwards
+  const isLoner = u => u.members.length === 1 &&
+    parents[u.members[0]].length === 0 && children[u.members[0]].length === 0;
+  const loners = units.filter(isLoner);
+  const linked = units.filter(u => !isLoner(u));
+
+  const maxGen = Math.max(0, ...linked.map(u => u.gen));
+  const rows = [];
+  for (let g = 0; g <= maxGen; g++) rows.push(linked.filter(u => u.gen === g));
+
+  const memberX = id => {
+    const u = units[unitOf[id]];
+    return u.x + (u.members.indexOf(id) - (u.members.length - 1) / 2) * MEMBER_GAP;
+  };
+  const mean = arr => arr.reduce((a, b) => a + b, 0) / arr.length;
+  // two units are siblings if someone in one shares a parent with someone in the other
+  const areSiblings = (a, b) => {
+    const pa = new Set(a.members.flatMap(m => parents[m]));
+    return b.members.some(m => parents[m].some(p => pa.has(p)));
+  };
+
+  // place a row's units in order of their desired x without overlapping
+  const placeRow = (row, desiredOf) => {
+    const desired = new Map(row.map(u => [u, desiredOf(u)]));
+    row.sort((a, b) => desired.get(a) - desired.get(b));
+    let right = -Infinity, prev = null;
+    row.forEach(u => {
+      const half = u.width / 2;
+      const gap = prev && !areSiblings(prev, u) ? COUSIN_GAP : UNIT_GAP;
+      u.x = Math.max(desired.get(u), right + gap + half);
+      right = u.x + half;
+      prev = u;
+    });
+    // shift the whole row back so it is not dragged off to one side
+    const drift = mean(row.map(u => u.x - desired.get(u)));
+    row.forEach(u => u.x -= drift);
+  };
+
+  // initial left-to-right placement
+  rows.forEach(row => placeRow(row, u => row.indexOf(u) * 300));
+
+  const towards = (u, rel) => {
+    const xs = u.members.flatMap(m => rel[m]).map(memberX);
+    return xs.length ? mean(xs) : u.x;
+  };
+  for (let pass = 0; pass < 4; pass++) {
+    for (let g = 1; g <= maxGen; g++) placeRow(rows[g], u => towards(u, parents));
+    for (let g = maxGen - 1; g >= 0; g--) placeRow(rows[g], u => towards(u, children));
+  }
+  // finish bottom-up so each couple ends up centred over its own children
+  for (let g = maxGen - 1; g >= 0; g--) placeRow(rows[g], u => towards(u, children));
+
+  let rightEdge = linked.length ? Math.max(...linked.map(u => u.x + u.width / 2)) : -NODE;
+  loners.forEach(u => {
+    u.gen = 0;
+    u.x = rightEdge + UNIT_GAP + NODE / 2;
+    rightEdge = u.x + NODE / 2;
+  });
+
+  const pos = {};
+  ids.forEach(id => pos[id] = { x: memberX(id), y: gen[id] * ROW_GAP });
+  cy.layout({
+    name: 'preset',
+    positions: n => pos[n.id()],
+    animate: false,
+    fit: false,
+  }).run();
+  fitView();
+}
+
+function fitView() {
+  cy.fit(undefined, 40);
+  // don't blow small trees up to giant circles
+  if (cy.zoom() > 1.2) { cy.zoom(1.2); cy.center(); }
+}
+
+
+// ---- Toast ----
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 2000);
+}
+
+// ---- Move left / right ----
+// A person and their spouse(s) on the same row move together.
+function coupleOf(id) {
+  const y = cy.getElementById(id).position('y');
+  const group = new Set([id]);
+  const stack = [id];
+  while (stack.length) {
+    const cur = stack.pop();
+    cy.getElementById(cur).connectedEdges('[rel_type = "spouse"]').forEach(e => {
+      const other = e.data('source') === cur ? e.data('target') : e.data('source');
+      if (!group.has(other) && Math.abs(cy.getElementById(other).position('y') - y) < 1) {
+        group.add(other);
+        stack.push(other);
+      }
+    });
+  }
+  return group;
+}
+
+async function moveSideways(dir) {
+  const id = document.getElementById('edit-id').value;
+  if (!id) return;
+  const group = coupleOf(id);
+  const xs = [...group].map(g => cy.getElementById(g).position('x'));
+  const y = cy.getElementById(id).position('y');
+  const edge = dir < 0 ? Math.min(...xs) : Math.max(...xs);
+
+  // nearest person on the same row in that direction
+  let neighbour = null, best = Infinity;
+  cy.nodes().forEach(n => {
+    if (group.has(n.id()) || Math.abs(n.position('y') - y) >= 1) return;
+    const d = (n.position('x') - edge) * dir;
+    if (d > 0 && d < best) { best = d; neighbour = n.id(); }
+  });
+  if (!neighbour) { toast(dir < 0 ? 'Already the furthest left on this row' : 'Already the furthest right on this row'); return; }
+
+  const other = coupleOf(neighbour);
+  const order = nodeOrder.filter(p => !group.has(p));
+  const otherIdx = order.map((p, i) => other.has(p) ? i : -1).filter(i => i >= 0);
+  const at = dir < 0 ? Math.min(...otherIdx) : Math.max(...otherIdx) + 1;
+  const moving = nodeOrder.filter(p => group.has(p));
+  order.splice(at, 0, ...moving);
+
+  await fetch(`${API}/order`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids: order }),
+  });
+  await loadTree();
+  const node = cy.getElementById(id);
+  if (node.length) { node.select(); openPanel(node.data()); }
+
+  // siblings can be swapped freely; people from different families follow their parents
+  const before = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const afterXs = [...group].map(g => cy.getElementById(g).position('x'));
+  const after = afterXs.reduce((a, b) => a + b, 0) / afterXs.length;
+  if ((after - before) * dir <= 0) {
+    toast("Can't move past them: they belong to a different family branch — move the parents instead");
+  }
+}
+
+// ---- Locked page (encrypted with a key) ----
+// AES-256-GCM, key stretched with PBKDF2-SHA256 so guessing keys is slow.
+const PBKDF2_ITERATIONS = 600000;
+
+const b64 = {
+  enc: bytes => {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  },
+  dec: str => Uint8Array.from(atob(str), c => c.charCodeAt(0)),
+};
+
+async function deriveKey(pass, salt, iterations) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+function openLockExport() {
+  ['lock-key1', 'lock-key2'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('lock-export-error').textContent = '';
+  document.getElementById('lock-export').classList.remove('hidden');
+  document.getElementById('lock-key1').focus();
+}
+
+function closeLockExport() {
+  document.getElementById('lock-export').classList.add('hidden');
+  ['lock-key1', 'lock-key2'].forEach(id => document.getElementById(id).value = '');
+}
+
+async function downloadLocked() {
+  const k1 = document.getElementById('lock-key1').value;
+  const k2 = document.getElementById('lock-key2').value;
+  const err = document.getElementById('lock-export-error');
+  const btn = document.getElementById('lock-export-btn');
+  if (k1.length < 8) { err.textContent = 'Use at least 8 characters (12 or more is better).'; return; }
+  if (k1 !== k2) { err.textContent = "The two keys don't match."; return; }
+
+  btn.disabled = true; btn.textContent = 'Locking…'; err.textContent = '';
+  try {
+    const [html, data] = await Promise.all([
+      fetch('/static/index.html', { cache: 'no-store' }).then(r => r.text()),
+      fetch(`${API}/tree`).then(r => r.json()),
+    ]);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await deriveKey(k1, salt, PBKDF2_ITERATIONS);
+    const cipher = new Uint8Array(await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(data))));
+    const payload = { v: 1, iterations: PBKDF2_ITERATIONS, salt: b64.enc(salt), iv: b64.enc(iv), data: b64.enc(cipher) };
+    // only scrambled text goes into the file: no names, no key
+    const out = html.replace('</head>', `<script>window.LOCKED_DATA = ${JSON.stringify(payload)};<\/script>\n</head>`);
+
+    const url = URL.createObjectURL(new Blob([out], { type: 'text/html' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'index.html';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    closeLockExport();
+    toast('Locked page downloaded');
+  } catch (e) {
+    err.textContent = 'Something went wrong: ' + e.message;
+  } finally {
+    btn.disabled = false; btn.textContent = 'Lock & download';
+  }
+}
+
+async function unlockPage() {
+  const pass = document.getElementById('unlock-key').value;
+  const err = document.getElementById('unlock-error');
+  const btn = document.getElementById('unlock-btn');
+  if (!window.crypto || !crypto.subtle) {
+    err.textContent = 'This browser cannot unlock the page here. Open it from an https:// link or as a downloaded file.';
+    return;
+  }
+  btn.disabled = true; btn.textContent = 'Unlocking…'; err.textContent = '';
+  try {
+    const L = window.LOCKED_DATA;
+    const key = await deriveKey(pass, b64.dec(L.salt), L.iterations);
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64.dec(L.iv) }, key, b64.dec(L.data));
+    window.EMBEDDED_DATA = JSON.parse(new TextDecoder().decode(plain));
+    document.getElementById('unlock-key').value = '';
+    document.getElementById('unlock').classList.add('hidden');
+    await loadTree();
+  } catch (e) {
+    err.textContent = 'Wrong key. Please try again.';
+    btn.disabled = false; btn.textContent = 'Unlock';
+  }
+}
+
+// ---- Save as PDF ----
+// Renders the whole tree (not just the visible part) onto an A3 page.
+function savePdf() {
+  if (!window.jspdf) { toast('PDF tool could not load — check your internet connection'); return; }
+  const selected = cy.$(':selected');
+  selected.unselect(); // keep the selection outline out of the PDF
+  // ~300 dpi across an A3 page is plenty for printing
+  const png = cy.png({ full: true, scale: 3, maxWidth: 5000, maxHeight: 5000, bg: '#ffffff', output: 'base64uri' });
+  selected.select();
+
+  const bb = cy.elements().boundingBox();
+  const doc = new jspdf.jsPDF({
+    orientation: bb.w >= bb.h ? 'landscape' : 'portrait',
+    unit: 'mm',
+    format: 'a3',
+  });
+  const img = doc.getImageProperties(png);
+  const pageW = doc.internal.pageSize.getWidth(), pageH = doc.internal.pageSize.getHeight();
+  const margin = 12, top = 24;
+
+  doc.setFontSize(18);
+  doc.text('Family Tree', margin, 15);
+  doc.setFontSize(9);
+  doc.setTextColor(120);
+  doc.text(new Date().toLocaleDateString(), pageW - margin, 15, { align: 'right' });
+
+  const scale = Math.min((pageW - 2 * margin) / img.width, (pageH - top - margin) / img.height);
+  const w = img.width * scale, h = img.height * scale;
+  const y = top + (pageH - top - margin - h) / 2; // centre vertically in the space under the title
+  doc.addImage(png, 'PNG', (pageW - w) / 2, y, w, h, undefined, 'FAST'); // compressed
+  doc.save('family-tree.pdf');
+  toast('PDF saved');
+}
+
+// ---- Copy / paste ----
+let clipboard = null; // { people: [...], relationships: [...] }
+
+function copySelected() {
+  const nodes = cy.nodes(':selected');
+  if (nodes.length === 0) { toast('Select a person first'); return; }
+  const ids = new Set(nodes.map(n => n.id()));
+  clipboard = {
+    people: nodes.map(n => ({
+      id: n.id(),
+      name: n.data('name'),
+      gender: n.data('gender'),
+      notes: n.data('notes') || '',
+    })),
+    // keep only relationships where both ends were copied
+    relationships: cy.edges()
+      .filter(e => ids.has(e.data('source')) && ids.has(e.data('target')))
+      .map(e => ({ source: e.data('source'), target: e.data('target'), rel_type: e.data('rel_type') })),
+  };
+  toast(`Copied ${nodes.length} ${nodes.length === 1 ? 'person' : 'people'}`);
+}
+
+async function pasteClipboard() {
+  if (!clipboard || clipboard.people.length === 0) { toast('Nothing copied yet'); return; }
+  const idMap = {};
+  for (const p of clipboard.people) {
+    const res = await fetch(`${API}/person`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: `${p.name || 'Person'} (copy)`, gender: p.gender || 'other', notes: p.notes }),
+    });
+    idMap[p.id] = (await res.json()).id;
+  }
+  for (const r of clipboard.relationships) {
+    await fetch(`${API}/relationship`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: idMap[r.source], target: idMap[r.target], rel_type: r.rel_type }),
+    });
+  }
+  await loadTree();
+  cy.elements().unselect();
+  Object.values(idMap).forEach(id => cy.getElementById(id).select());
+  toast(`Pasted ${clipboard.people.length} ${clipboard.people.length === 1 ? 'person' : 'people'}`);
+}
+
+document.addEventListener('keydown', (e) => {
+  if (READONLY) return;
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return; // don't hijack typing
+  if (!(e.ctrlKey || e.metaKey)) return;
+  const key = e.key.toLowerCase();
+  if (key === 'c') { e.preventDefault(); copySelected(); }
+  else if (key === 'v') { e.preventDefault(); pasteClipboard(); }
+});
+
+// ---- Boot ----
+if (READONLY) {
+  document.body.classList.add('readonly');
+  document.getElementById('hint').textContent = 'Click a person to see their details · scroll to zoom · drag to move around';
+  document.querySelectorAll('#panel input, #panel select, #panel textarea').forEach(el => { el.disabled = true; el.placeholder = ''; });
+}
+if (window.LOCKED_DATA && !window.EMBEDDED_DATA) {
+  document.getElementById('unlock').classList.remove('hidden');
+  document.getElementById('unlock-key').focus();
+} else {
+  loadTree();
+}
+</script>
+
+</body>
+</html>
